@@ -1117,10 +1117,14 @@ void ScTabView::ScrollHdl(ScrollAdaptor* pScroll)
     bool bUpdateHorizontalScrollbars = false;
 
     bool bHoriz = ( pScroll == aHScrollLeft.get() || pScroll == aHScrollRight.get() );
+    // horizontal bars count pixels, see UpdateScrollBars
+    const bool bPixelX = bHoriz && ScViewData::IsPixelScrollX();
+    const ScHSplitPos eHWhich = (pScroll == aHScrollLeft.get()) ? SC_SPLIT_LEFT : SC_SPLIT_RIGHT;
     tools::Long nViewPos;
-    if ( bHoriz )
-        nViewPos = aViewData.GetPosX( (pScroll == aHScrollLeft.get()) ?
-                                        SC_SPLIT_LEFT : SC_SPLIT_RIGHT );
+    if ( bPixelX )
+        nViewPos = aViewData.GetAbsPixPosX( eHWhich );
+    else if ( bHoriz )
+        nViewPos = aViewData.GetPosX( eHWhich );
     else
         nViewPos = aViewData.GetPosY( (pScroll == aVScrollTop.get()) ?
                                         SC_SPLIT_TOP : SC_SPLIT_BOTTOM );
@@ -1160,7 +1164,8 @@ void ScTabView::ScrollHdl(ScrollAdaptor* pScroll)
             // get scrollbar scroll position for help text (row number/column name)
             tools::Long nScrollMin = 0;        // simulate RangeMin
             if ( aViewData.GetHSplitMode()==SC_SPLIT_FIX && pScroll == aHScrollRight.get() )
-                nScrollMin = aViewData.GetFixPosX();
+                nScrollMin = bPixelX ? aViewData.GetColStartPixelX( aViewData.GetFixPosX() )
+                                     : aViewData.GetFixPosX();
             if ( aViewData.GetVSplitMode()==SC_SPLIT_FIX && pScroll == aVScrollBottom.get() )
                 nScrollMin = aViewData.GetFixPosY();
             tools::Long nScrollPos = GetScrollBarPos( *pScroll, bLayoutRTL ) + nScrollMin;
@@ -1170,8 +1175,10 @@ void ScTabView::ScrollHdl(ScrollAdaptor* pScroll)
             QuickHelpFlags nAlign;
             if (bHoriz)
             {
+                SCCOL nHelpCol = bPixelX ? aViewData.GetColAtPixelX( nScrollPos )
+                                         : static_cast<SCCOL>(nScrollPos);
                 aHelpStr = ScResId(STR_COLUMN) +
-                           " " + ScColToAlpha(static_cast<SCCOL>(nScrollPos));
+                           " " + ScColToAlpha(nHelpCol);
 
                 aRect.SetLeft( aMousePos.X() );
                 aRect.SetTop( aPos.Y() - 4 );
@@ -1218,12 +1225,17 @@ void ScTabView::ScrollHdl(ScrollAdaptor* pScroll)
     switch ( eType )
     {
         case ScrollType::LineUp:
-            nDelta = -1;
+            nDelta = bPixelX ? -pScroll->GetLineSize() : -1;
             break;
         case ScrollType::LineDown:
-            nDelta = 1;
+            nDelta = bPixelX ? pScroll->GetLineSize() : 1;
             break;
         case ScrollType::PageUp:
+            if ( bPixelX )
+            {
+                nDelta = -std::max( GetGridWidth( eHWhich ), tools::Long(1) );
+                break;
+            }
             if ( pScroll == aHScrollLeft.get() ) nDelta = -static_cast<tools::Long>(aViewData.PrevCellsX( SC_SPLIT_LEFT ));
             if ( pScroll == aHScrollRight.get() ) nDelta = -static_cast<tools::Long>(aViewData.PrevCellsX( SC_SPLIT_RIGHT ));
             if ( pScroll == aVScrollTop.get() ) nDelta = -static_cast<tools::Long>(aViewData.PrevCellsY( SC_SPLIT_TOP ));
@@ -1231,6 +1243,11 @@ void ScTabView::ScrollHdl(ScrollAdaptor* pScroll)
             if (nDelta==0) nDelta=-1;
             break;
         case ScrollType::PageDown:
+            if ( bPixelX )
+            {
+                nDelta = std::max( GetGridWidth( eHWhich ), tools::Long(1) );
+                break;
+            }
             if ( pScroll == aHScrollLeft.get() ) nDelta = aViewData.VisibleCellsX( SC_SPLIT_LEFT );
             if ( pScroll == aHScrollRight.get() ) nDelta = aViewData.VisibleCellsX( SC_SPLIT_RIGHT );
             if ( pScroll == aVScrollTop.get() ) nDelta = aViewData.VisibleCellsY( SC_SPLIT_TOP );
@@ -1242,7 +1259,8 @@ void ScTabView::ScrollHdl(ScrollAdaptor* pScroll)
                 // only scroll in the correct direction, do not jitter around hidden ranges
                 tools::Long nScrollMin = 0;        // simulate RangeMin
                 if ( aViewData.GetHSplitMode()==SC_SPLIT_FIX && pScroll == aHScrollRight.get() )
-                    nScrollMin = aViewData.GetFixPosX();
+                    nScrollMin = bPixelX ? aViewData.GetColStartPixelX( aViewData.GetFixPosX() )
+                                         : aViewData.GetFixPosX();
                 if ( aViewData.GetVSplitMode()==SC_SPLIT_FIX && pScroll == aVScrollBottom.get() )
                     nScrollMin = aViewData.GetFixPosY();
 
@@ -1269,7 +1287,7 @@ void ScTabView::ScrollHdl(ScrollAdaptor* pScroll)
                     else
                         nDelta = 0;
                 }
-                else if ( bHoriz )
+                else if ( bHoriz && !bPixelX )
                 {
                     // tdf#135478 Reduce sensitivity of horizontal scrollwheel
                     // Problem: at least on macOS, swipe events are very
@@ -1345,8 +1363,10 @@ void ScTabView::ScrollHdl(ScrollAdaptor* pScroll)
     if (nDelta)
     {
         bool bUpdate = ( eType != ScrollType::Drag );    // don't alter the ranges while dragging
-        if ( bHoriz )
-            ScrollX( nDelta, (pScroll == aHScrollLeft.get()) ? SC_SPLIT_LEFT : SC_SPLIT_RIGHT, bUpdate );
+        if ( bPixelX )
+            ScrollXPixel( nDelta, eHWhich, bUpdate );
+        else if ( bHoriz )
+            ScrollX( nDelta, eHWhich, bUpdate );
         else
             ScrollY( nDelta, (pScroll == aVScrollTop.get()) ? SC_SPLIT_TOP : SC_SPLIT_BOTTOM, bUpdate );
     }
@@ -1436,6 +1456,67 @@ void ScTabView::ScrollX( tools::Long nDeltaX, ScHSplitPos eWhich, bool bUpdBars 
 
     if (nDeltaX==1 || nDeltaX==-1)
         pGridWin[aViewData.GetActivePart()]->PaintImmediately();
+
+    ShowAllCursors();
+
+    SetNewVisArea();            // MapMode must already be set
+
+    TestHintWindow();
+}
+
+void ScTabView::ScrollXPixel( tools::Long nDeltaPx, ScHSplitPos eWhich, bool bUpdBars )
+{
+    if (!ScViewData::IsPixelScrollX())
+        return;
+
+    ScDocument& rDoc = aViewData.GetDocument();
+    const tools::Long nOldAbs = aViewData.GetAbsPixPosX(eWhich);
+    tools::Long nNewAbs = std::max(nOldAbs + nDeltaPx, tools::Long(0));
+
+    // a frozen left pane never scrolls, the right pane stops at the freeze column
+    if (aViewData.GetHSplitMode() == SC_SPLIT_FIX)
+    {
+        if (eWhich == SC_SPLIT_LEFT)
+            return;
+        nNewAbs = std::max(nNewAbs, aViewData.GetColStartPixelX(aViewData.GetFixPosX()));
+    }
+    nNewAbs = std::min(nNewAbs, aViewData.GetColStartPixelX(rDoc.MaxCol()));
+    if (nNewAbs == nOldAbs)
+        return;
+
+    HideAllCursors();
+
+    // paint the header first, see ScrollX
+    if (pColBar[eWhich])
+        pColBar[eWhich]->PaintImmediately();
+
+    aViewData.SetPixelPosX(eWhich, nNewAbs);
+
+    // the content moves against the view; RTL mirrors it
+    tools::Long nDiff = nOldAbs - aViewData.GetAbsPixPosX(eWhich);
+    if (rDoc.IsLayoutRTL(aViewData.CurrentTabForData()))
+        nDiff = -nDiff;
+
+    if (nDiff)
+    {
+        if ( eWhich==SC_SPLIT_LEFT )
+        {
+            pGridWin[SC_SPLIT_BOTTOMLEFT]->ScrollPixel( nDiff, 0 );
+            if ( aViewData.GetVSplitMode() != SC_SPLIT_NONE )
+                pGridWin[SC_SPLIT_TOPLEFT]->ScrollPixel( nDiff, 0 );
+        }
+        else
+        {
+            pGridWin[SC_SPLIT_BOTTOMRIGHT]->ScrollPixel( nDiff, 0 );
+            if ( aViewData.GetVSplitMode() != SC_SPLIT_NONE )
+                pGridWin[SC_SPLIT_TOPRIGHT]->ScrollPixel( nDiff, 0 );
+        }
+        if (pColBar[eWhich])     { pColBar[eWhich]->Scroll( nDiff,0 ); pColBar[eWhich]->PaintImmediately(); }
+        if (pColOutline[eWhich]) pColOutline[eWhich]->ScrollPixel( nDiff );
+        if (bUpdBars)
+            UpdateScrollBars();
+        pGridWin[aViewData.GetActivePart()]->PaintImmediately();
+    }
 
     ShowAllCursors();
 
@@ -1777,12 +1858,23 @@ void ScTabView::DoHSplit(tools::Long nSplitPos)
         SCCOL nOldDelta = aViewData.GetPosX( SC_SPLIT_LEFT );
         tools::Long nLeftWidth = nSplitPos - pRowBar[SC_SPLIT_BOTTOM]->GetSizePixel().Width();
         if ( nLeftWidth < 0 ) nLeftWidth = 0;
-        SCCOL nNewDelta = nOldDelta + aViewData.CellsAtX( nOldDelta, 1, SC_SPLIT_LEFT, nLeftWidth );
-
         ScDocument& rDoc = aViewData.GetDocument();
-        if ( nNewDelta > rDoc.MaxCol() )
-            nNewDelta = rDoc.MaxCol();
-        aViewData.SetPosX( SC_SPLIT_RIGHT, nNewDelta );
+        SCCOL nNewDelta;
+        if ( ScViewData::IsPixelScrollX() )
+        {
+            // the right pane goes on at the pixel where the left pane ends
+            tools::Long nRightAbs = std::min( aViewData.GetAbsPixPosX( SC_SPLIT_LEFT ) + nLeftWidth,
+                                              aViewData.GetColStartPixelX( rDoc.MaxCol() ) );
+            aViewData.SetPixelPosX( SC_SPLIT_RIGHT, nRightAbs );
+            nNewDelta = aViewData.GetPosX( SC_SPLIT_RIGHT );
+        }
+        else
+        {
+            nNewDelta = nOldDelta + aViewData.CellsAtX( nOldDelta, 1, SC_SPLIT_LEFT, nLeftWidth );
+            if ( nNewDelta > rDoc.MaxCol() )
+                nNewDelta = rDoc.MaxCol();
+            aViewData.SetPosX( SC_SPLIT_RIGHT, nNewDelta );
+        }
         if ( nNewDelta > aViewData.GetCurX() )
             ActivatePart( (WhichV(aViewData.GetActivePart()) == SC_SPLIT_BOTTOM) ?
                 SC_SPLIT_BOTTOMLEFT : SC_SPLIT_TOPLEFT );
@@ -2245,6 +2337,12 @@ void ScTabView::FreezeSplitters( bool bFreeze, SplitMethod eSplitMethod, SCCOLRO
             aSplit = aViewData.GetScrPos( nPosX, nPosY, ePos, true );
             if (nPosX > aViewData.GetPosX(SC_SPLIT_LEFT))       // (aSplit.X() > 0) doesn't work for RTL
             {
+                // the frozen left pane starts on a column edge, so the split line is taken after that
+                if (aViewData.GetPixOffX(SC_SPLIT_LEFT))
+                {
+                    aViewData.SetPosX(SC_SPLIT_LEFT, nLeftPos);
+                    aSplit = aViewData.GetScrPos( nPosX, nPosY, ePos, true );
+                }
                 tools::Long nSplitPos = aSplit.X() + aWinStart.X();
                 if ( bLayoutRTL )
                     nSplitPos = pFrameWin->GetOutputSizePixel().Width() - nSplitPos - 1;

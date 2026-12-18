@@ -89,6 +89,8 @@ inline constexpr OUString SC_POSITIONLEFT = u"PositionLeft"_ustr;
 inline constexpr OUString SC_POSITIONRIGHT = u"PositionRight"_ustr;
 inline constexpr OUString SC_POSITIONTOP = u"PositionTop"_ustr;
 inline constexpr OUString SC_POSITIONBOTTOM = u"PositionBottom"_ustr;
+inline constexpr OUString SC_POSITIONLEFTOFFSETTWIPS = u"PositionLeftOffsetTwips"_ustr;
+inline constexpr OUString SC_POSITIONRIGHTOFFSETTWIPS = u"PositionRightOffsetTwips"_ustr;
 #define SC_TABLESELECTED                    "TableSelected"
 
 inline constexpr OUString SC_TABLES = u"Tables"_ustr;

@@ -415,7 +415,8 @@ void ScGridWindow::Paint( vcl::RenderContext& /*rRenderContext*/, const tools::R
         aMirroredPixel.SetRight( nWidth - 1 - aPixRect.Left() );
     }
 
-    tools::Long nScrX = ScViewData::ToPixel( rDoc.GetColWidth( nX1, nTab ), nPPTX );
+    tools::Long nScrX = ScViewData::ToPixel( rDoc.GetColWidth( nX1, nTab ), nPPTX )
+                        - mrViewData.GetPixOffX(eHWhich);
     while ( nScrX <= aMirroredPixel.Left() && nX1 < rDoc.MaxCol() )
     {
         ++nX1;

@@ -218,6 +218,8 @@ private:
     tools::Long            nMPosX[2];                  // MapMode - Offset (1/100 mm)
     tools::Long            nMPosY[2];
     tools::Long            nPixPosX[2];                // Offset in Pixels
+    tools::Long            nPixOffX[2];                ///< Pixels of column nPosX hidden off the left edge, folded into nPixPosX.
+    tools::Long            nTOffX[2];                  ///< The same offset in twips, kept across zoom changes.
     tools::Long            nPixPosY[2];
     tools::Long            nHSplitPos;
     tools::Long            nVSplitPos;
@@ -433,6 +435,16 @@ public:
     SCROW           MaxRow() const                          { return mrDoc.MaxRow(); }
     ScSplitPos      GetActivePart() const                   { return pThisTab->eWhichActive; }
     SC_DLLPUBLIC SCCOL GetPosX( ScHSplitPos eWhich, SCTAB nForTab = -1 ) const;
+    /// Pixels of the left visible column that are scrolled off the left edge; 0 on a column edge.
+    tools::Long     GetPixOffX( ScHSplitPos eWhich, SCTAB nForTab = -1 ) const;
+    /// Distance in pixels from the start of column A to the left edge of the view.
+    tools::Long     GetAbsPixPosX( ScHSplitPos eWhich ) const;
+    /// Distance in pixels from the start of column A to the start of nCol; past MaxCol gives the sheet width.
+    tools::Long     GetColStartPixelX( SCCOL nCol ) const;
+    /// The column that holds the pixel nAbsPixX counted from the start of column A.
+    SCCOL           GetColAtPixelX( tools::Long nAbsPixX ) const;
+    /// True when horizontal scrolling goes by pixels; tiled rendering keeps whole columns.
+    static bool     IsPixelScrollX();
     SC_DLLPUBLIC SCROW GetPosY( ScVSplitPos eWhich, SCTAB nForTab = -1 ) const;
     SCCOL           GetCurX() const                         { return pThisTab->nCurX; }
     SCROW           GetCurY() const                         { return pThisTab->nCurY; }
@@ -461,6 +473,8 @@ public:
     bool            ShowPasteSource() const                 { return bool(nPasteFlags & ScPasteFlags::Border); }
 
     void            SetPosX( ScHSplitPos eWhich, SCCOL nNewPosX );
+    /// Scrolls so that the left edge is nAbsPixX pixels from the start of column A, between column edges too.
+    void            SetPixelPosX( ScHSplitPos eWhich, tools::Long nAbsPixX );
     void            SetPosY( ScVSplitPos eWhich, SCROW nNewPosY );
     void            SetCurX( SCCOL nNewCurX )                       { pThisTab->nCurX = nNewCurX; }
     void            SetCurY( SCROW nNewCurY )                       { pThisTab->nCurY = nNewCurY; }

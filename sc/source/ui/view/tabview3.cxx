@@ -954,6 +954,43 @@ static weld::Window* lcl_GetCareWin(SfxViewFrame& rViewFrm)
 
     // adjust screen with respect to cursor position
 
+// Pixel position of the view's left edge that brings column nCurX into view.
+// A cell narrower than the pane is shown whole; a wider one is left alone while it
+// covers the pane or the cursor stays in its column, else its near edge is shown.
+static tools::Long lcl_GetAlignPixelX( const ScViewData& rViewData, SCCOL nCurX,
+                                       tools::Long nCellW, tools::Long nViewW,
+                                       ScFollowMode eMode, tools::Long nDenom,
+                                       ScHSplitPos eWhich )
+{
+    const tools::Long nView = rViewData.GetAbsPixPosX(eWhich);
+    const tools::Long nStart = rViewData.GetColStartPixelX(nCurX);
+    const tools::Long nEnd = nStart + nCellW;
+    const bool bOverlaps = nEnd > nView && nStart < nView + nViewW;
+    tools::Long nNew = nView;
+
+    if (eMode == SC_FOLLOW_FIX && !bOverlaps)
+        nNew = nView + nStart - rViewData.GetColStartPixelX(rViewData.GetCurX());
+    else if ((eMode == SC_FOLLOW_JUMP || eMode == SC_FOLLOW_JUMP_END) && !bOverlaps)
+        nNew = nStart - std::max((nViewW - nCellW) / nDenom, tools::Long(0));
+
+    const tools::Long nNewEnd = nNew + nViewW;
+    if (nCellW < nViewW)
+    {
+        if (nStart < nNew)
+            nNew = nStart;
+        else if (nEnd > nNewEnd)
+            nNew = nEnd - nViewW;
+    }
+    else
+    {
+        const bool bCovers = nStart <= nNew && nEnd >= nNewEnd;
+        const bool bSameCol = nCurX == rViewData.GetCurX() && nEnd > nNew && nStart < nNewEnd;
+        if (!bCovers && !bSameCol)
+            nNew = (nStart > nNew) ? nStart : nEnd - nViewW;
+    }
+    return std::max(nNew, tools::Long(0));
+}
+
 void ScTabView::AlignToCursor( SCCOL nCurX, SCROW nCurY, ScFollowMode eMode,
                                 const ScSplitPos* pWhich )
 {
@@ -1195,7 +1232,16 @@ void ScTabView::AlignToCursor( SCCOL nCurX, SCROW nCurY, ScFollowMode eMode,
         if (nNewDeltaY < 0)
             nNewDeltaY = 0;
 
-        if ( nNewDeltaX != nDeltaX )
+        if ( ScViewData::IsPixelScrollX() )
+        {
+            if ( nCurX >= 0 )
+            {
+                tools::Long nTarget = lcl_GetAlignPixelX( aViewData, nCurX, nCellSizeX,
+                                                          GetGridWidth(eAlignX), eMode, nDenom, eAlignX );
+                ScrollXPixel( nTarget - aViewData.GetAbsPixPosX(eAlignX), eAlignX );
+            }
+        }
+        else if ( nNewDeltaX != nDeltaX )
             ScrollX( nNewDeltaX - nDeltaX, eAlignX );
         if ( nNewDeltaY != nDeltaY )
             ScrollY( nNewDeltaY - nDeltaY, eAlignY );

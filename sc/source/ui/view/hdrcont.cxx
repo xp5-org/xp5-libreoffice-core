@@ -213,7 +213,7 @@ tools::Long ScHeaderControl::GetScrPos( SCCOLROW nEntryNo ) const
         nScrPos = nMax;
     else
     {
-        nScrPos = 0;
+        nScrPos = -GetPosOffset();
         for (SCCOLROW i=GetPos(); i<nEntryNo && nScrPos<nMax; i++)
         {
             sal_uInt16 nAdd = GetEntrySize(i);
@@ -298,7 +298,9 @@ void ScHeaderControl::Paint( vcl::RenderContext& rRenderContext, const tools::Re
     // complete the painting of the outer lines
     // first find the end of the last cell
 
-    tools::Long nLineEnd = nInitScrPos - nLayoutSign;
+    // the first entry starts GetPosOffset() pixels before the window edge
+    tools::Long nStartScrPos = nInitScrPos - GetPosOffset() * nLayoutSign;
+    tools::Long nLineEnd = nStartScrPos - nLayoutSign;
 
     for (SCCOLROW i=nPos; i<nSize; i++)
     {
@@ -516,7 +518,7 @@ void ScHeaderControl::Paint( vcl::RenderContext& rRenderContext, const tools::Re
         }
 
         SCCOLROW nCount = 0;
-        tools::Long nScrPos = nInitScrPos;
+        tools::Long nScrPos = nStartScrPos;
         sal_Int32 nFontHeight = 0;
         do
         {

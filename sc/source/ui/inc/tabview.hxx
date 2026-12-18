@@ -472,6 +472,8 @@ public:
     void            ResetTimer();
 
     void            ScrollX( tools::Long nDeltaX, ScHSplitPos eWhich, bool bUpdBars = true );
+    /// Scrolls horizontally by nDeltaPx pixels, stopping between column edges too.
+    void            ScrollXPixel( tools::Long nDeltaPx, ScHSplitPos eWhich, bool bUpdBars = true );
     void            ScrollY( tools::Long nDeltaY, ScVSplitPos eWhich, bool bUpdBars = true );
     SC_DLLPUBLIC void           ScrollLines( tools::Long nDeltaX, tools::Long nDeltaY );              // active
 

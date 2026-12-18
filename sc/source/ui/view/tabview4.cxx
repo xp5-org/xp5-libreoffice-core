@@ -22,6 +22,7 @@
 #include <tabview.hxx>
 #include <tabvwsh.hxx>
 #include <document.hxx>
+#include <global.hxx>
 #include <docsh.hxx>
 #include <scmod.hxx>
 #include <gridwin.hxx>
@@ -454,6 +455,23 @@ static tools::Long lcl_UpdateBar( ScrollAdaptor& rScroll, SCCOLROW nSize )      
     return nNewPos - nOldPos;
 }
 
+// pixel bars keep their page size; returns how far the thumb moved when the range clamped it
+static tools::Long lcl_UpdateBarPixel( ScrollAdaptor& rScroll, tools::Long nVisPix )
+{
+    tools::Long nOldPos = rScroll.GetThumbPos();
+    rScroll.SetPageSize( std::max(nVisPix, tools::Long(1)) );
+    return rScroll.GetThumbPos() - nOldPos;
+}
+
+// pixel range end: at least one window past the view, so a column wider than the window can be passed
+static tools::Long lcl_GetScrollRangePixel( const ScViewData& rViewData, SCCOL nEndCol, tools::Long nViewPix,
+                                            tools::Long nVisPix, tools::Long nStartPix )
+{
+    tools::Long nEnd = std::max( rViewData.GetColStartPixelX( nEndCol ), nViewPix + 2 * nVisPix );
+    nEnd = std::min( nEnd, rViewData.GetColStartPixelX( static_cast<SCCOL>(rViewData.GetDocument().MaxCol() + 1) ) );
+    return nEnd - nStartPix;
+}
+
 static tools::Long lcl_GetScrollRange( SCCOLROW nDocEnd, SCCOLROW nPos, SCCOLROW nVis, SCCOLROW nMax, SCCOLROW nStart )
 {
     // get the end (positive) of a scroll bar range that always starts at 0
@@ -493,9 +511,23 @@ void ScTabView::UpdateScrollBars( HeaderType eHeaderType )
     if (aViewData.GetVSplitMode()==SC_SPLIT_FIX)
         nStartY = aViewData.GetFixPosY();
 
+    // horizontal bars count pixels from the start of column A, one line is one standard row height
+    const bool bPixelX = ScViewData::IsPixelScrollX();
+    const tools::Long nLinePixX = ScViewData::ToPixel( ScGlobal::nStdRowHeight, aViewData.GetPPTY() );
+
     nVisXL = aViewData.VisibleCellsX( SC_SPLIT_LEFT );
     tools::Long nMaxXL = lcl_GetScrollRange( nUsedX, aViewData.GetPosX(SC_SPLIT_LEFT), nVisXL, rDoc.MaxCol(), 0 );
-    SetScrollBar( *aHScrollLeft, nMaxXL, nVisXL, aViewData.GetPosX( SC_SPLIT_LEFT ), bLayoutRTL );
+    if (bPixelX)
+    {
+        const tools::Long nViewPixX = aViewData.GetAbsPixPosX( SC_SPLIT_LEFT );
+        const tools::Long nVisPixX = GetGridWidth( SC_SPLIT_LEFT );
+        SetScrollBar( *aHScrollLeft,
+                      lcl_GetScrollRangePixel( aViewData, static_cast<SCCOL>(nMaxXL), nViewPixX, nVisPixX, 0 ),
+                      nVisPixX, nViewPixX, bLayoutRTL );
+        aHScrollLeft->SetLineSize( nLinePixX );
+    }
+    else
+        SetScrollBar( *aHScrollLeft, nMaxXL, nVisXL, aViewData.GetPosX( SC_SPLIT_LEFT ), bLayoutRTL );
 
     nVisYB = aViewData.VisibleCellsY( SC_SPLIT_BOTTOM );
     tools::Long nMaxYB = lcl_GetScrollRange( nUsedY, aViewData.GetPosY(SC_SPLIT_BOTTOM), nVisYB, rDoc.MaxRow(), nStartY );
@@ -505,7 +537,19 @@ void ScTabView::UpdateScrollBars( HeaderType eHeaderType )
     {
         nVisXR = aViewData.VisibleCellsX( SC_SPLIT_RIGHT );
         tools::Long nMaxXR = lcl_GetScrollRange( nUsedX, aViewData.GetPosX(SC_SPLIT_RIGHT), nVisXR, rDoc.MaxCol(), nStartX );
-        SetScrollBar( *aHScrollRight, nMaxXR, nVisXR, aViewData.GetPosX( SC_SPLIT_RIGHT ) - nStartX, bLayoutRTL );
+        if (bPixelX)
+        {
+            const tools::Long nStartPixX = aViewData.GetColStartPixelX( nStartX );
+            const tools::Long nViewPixX = aViewData.GetAbsPixPosX( SC_SPLIT_RIGHT );
+            const tools::Long nVisPixX = GetGridWidth( SC_SPLIT_RIGHT );
+            SetScrollBar( *aHScrollRight,
+                          lcl_GetScrollRangePixel( aViewData, static_cast<SCCOL>(nMaxXR + nStartX),
+                                                   nViewPixX, nVisPixX, nStartPixX ),
+                          nVisPixX, nViewPixX - nStartPixX, bLayoutRTL );
+            aHScrollRight->SetLineSize( nLinePixX );
+        }
+        else
+            SetScrollBar( *aHScrollRight, nMaxXR, nVisXR, aViewData.GetPosX( SC_SPLIT_RIGHT ) - nStartX, bLayoutRTL );
     }
 
     if (bTop)
@@ -517,12 +561,25 @@ void ScTabView::UpdateScrollBars( HeaderType eHeaderType )
 
     //      test the range
 
-    nDiff = lcl_UpdateBar( *aHScrollLeft, nVisXL );
-    if (nDiff) ScrollX( nDiff, SC_SPLIT_LEFT );
-    if (bRight)
+    if (bPixelX)
     {
-        nDiff = lcl_UpdateBar( *aHScrollRight, nVisXR );
-        if (nDiff) ScrollX( nDiff, SC_SPLIT_RIGHT );
+        nDiff = lcl_UpdateBarPixel( *aHScrollLeft, GetGridWidth( SC_SPLIT_LEFT ) );
+        if (nDiff) ScrollXPixel( nDiff, SC_SPLIT_LEFT );
+        if (bRight)
+        {
+            nDiff = lcl_UpdateBarPixel( *aHScrollRight, GetGridWidth( SC_SPLIT_RIGHT ) );
+            if (nDiff) ScrollXPixel( nDiff, SC_SPLIT_RIGHT );
+        }
+    }
+    else
+    {
+        nDiff = lcl_UpdateBar( *aHScrollLeft, nVisXL );
+        if (nDiff) ScrollX( nDiff, SC_SPLIT_LEFT );
+        if (bRight)
+        {
+            nDiff = lcl_UpdateBar( *aHScrollRight, nVisXR );
+            if (nDiff) ScrollX( nDiff, SC_SPLIT_RIGHT );
+        }
     }
 
     nDiff = lcl_UpdateBar( *aVScrollBottom, nVisYB );

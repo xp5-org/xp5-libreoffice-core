@@ -72,6 +72,11 @@ SCCOLROW ScColBar::GetPos() const
     return pTabView->GetViewData().GetPosX(meWhich);
 }
 
+tools::Long ScColBar::GetPosOffset() const
+{
+    return pTabView->GetViewData().GetPixOffX(meWhich);
+}
+
 sal_uInt16 ScColBar::GetEntrySize( SCCOLROW nEntryNo ) const
 {
     const ScViewData& rViewData = pTabView->GetViewData();

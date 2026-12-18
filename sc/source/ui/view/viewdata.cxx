@@ -524,6 +524,8 @@ ScViewDataTable::ScViewDataTable(const ScDocument& rDoc) :
     nMPosY[0]=nMPosY[1]=0;
     nPixPosX[0]=nPixPosX[1]=0;
     nPixPosY[0]=nPixPosY[1]=0;
+    nPixOffX[0]=nPixOffX[1]=0;
+    nTOffX[0]=nTOffX[1]=0;
 }
 
 void ScViewDataTable::WriteUserDataSequence(uno::Sequence <beans::PropertyValue>& rSettings, const ScViewData& rViewData, SCTAB nTab) const
@@ -604,6 +606,18 @@ void ScViewDataTable::WriteUserDataSequence(uno::Sequence <beans::PropertyValue>
     pSettings[SC_TABLE_SHOWGRID].Name = SC_UNO_SHOWGRID;
     pSettings[SC_TABLE_SHOWGRID].Value <<= bShowGrid;
 
+    // the part of the left column scrolled off the pane, written only when there is one
+    if (nTOffX[SC_SPLIT_LEFT] > 0 || nTOffX[SC_SPLIT_RIGHT] > 0)
+    {
+        sal_Int32 nCount = rSettings.getLength();
+        rSettings.realloc(nCount + 2);
+        pSettings = rSettings.getArray();
+        pSettings[nCount].Name = SC_POSITIONLEFTOFFSETTWIPS;
+        pSettings[nCount].Value <<= sal_Int32(nTOffX[SC_SPLIT_LEFT]);
+        pSettings[nCount + 1].Name = SC_POSITIONRIGHTOFFSETTWIPS;
+        pSettings[nCount + 1].Value <<= sal_Int32(nTOffX[SC_SPLIT_RIGHT]);
+    }
+
     // Common SdrModel processing
     rViewData.GetDocument().GetDrawLayer()->WriteUserDataSequence(rSettings);
 }
@@ -677,6 +691,14 @@ void ScViewDataTable::ReadUserDataSequence(const uno::Sequence <beans::PropertyV
         {
             rSetting.Value >>= nTemp32;
             nPosX[SC_SPLIT_RIGHT] = rViewData.GetDocument().SanitizeCol( static_cast<SCCOL>(nTemp32));
+        }
+        else if (sName == SC_POSITIONLEFTOFFSETTWIPS || sName == SC_POSITIONRIGHTOFFSETTWIPS)
+        {
+            nTemp32 = 0;
+            rSetting.Value >>= nTemp32;
+            if (!comphelper::LibreOfficeKit::isActive())
+                nTOffX[sName == SC_POSITIONLEFTOFFSETTWIPS ? SC_SPLIT_LEFT : SC_SPLIT_RIGHT]
+                    = std::max(nTemp32, sal_Int32(0));
         }
         else if (sName == SC_POSITIONTOP)
         {
@@ -1422,6 +1444,58 @@ SCCOL ScViewData::GetPosX( ScHSplitPos eWhich, SCTAB nForTab ) const
         return -1;
 
     return maTabData[nForTab]->nPosX[eWhich];
+}
+
+tools::Long ScViewData::GetPixOffX( ScHSplitPos eWhich, SCTAB nForTab ) const
+{
+    if (comphelper::LibreOfficeKit::isActive())
+        return 0;
+
+    if (nForTab == -1)
+        return pThisTab->nPixOffX[eWhich];
+
+    if (!ValidTab(nForTab) || (nForTab >= static_cast<SCTAB>(maTabData.size())))
+        return 0;
+
+    return maTabData[nForTab]->nPixOffX[eWhich];
+}
+
+bool ScViewData::IsPixelScrollX()
+{
+    return !comphelper::LibreOfficeKit::isActive();
+}
+
+tools::Long ScViewData::GetAbsPixPosX( ScHSplitPos eWhich ) const
+{
+    if (comphelper::LibreOfficeKit::isActive())
+        return 0;
+    return -pThisTab->nPixPosX[eWhich];
+}
+
+tools::Long ScViewData::GetColStartPixelX( SCCOL nCol ) const
+{
+    const SCTAB nTab = CurrentTabForData();
+    const SCCOL nEnd = std::min(nCol, static_cast<SCCOL>(mrDoc.MaxCol() + 1));
+    tools::Long nPix = 0;
+    for (SCCOL i = 0; i < nEnd; ++i)
+        nPix += ToPixel(mrDoc.GetColWidth(i, nTab), nPPTX);
+    return nPix;
+}
+
+SCCOL ScViewData::GetColAtPixelX( tools::Long nAbsPixX ) const
+{
+    const SCTAB nTab = CurrentTabForData();
+    SCCOL nCol = 0;
+    tools::Long nColStart = 0;
+    while (nCol < mrDoc.MaxCol())
+    {
+        tools::Long nWidth = ToPixel(mrDoc.GetColWidth(nCol, nTab), nPPTX);
+        if (nColStart + nWidth > nAbsPixX)
+            break;
+        nColStart += nWidth;
+        ++nCol;
+    }
+    return nCol;
 }
 
 SCROW ScViewData::GetPosY( ScVSplitPos eWhich, SCTAB nForTab ) const
@@ -2637,6 +2711,8 @@ Point ScViewData::GetScrPos( SCCOL nWhereX, SCROW nWhereY, ScSplitPos eWhich,
             nStartPosX = rNearest.first + 1;
             nScrPosX = rNearest.second;
         }
+        else
+            nScrPosX = -pViewTable->nPixOffX[eWhichX];  // column nPosX starts left of the edge
 
         if (nWhereX >= nStartPosX)
         {
@@ -2854,6 +2930,8 @@ SCCOL ScViewData::CellsAtX( SCCOL nPosX, SCCOL nDir, ScHSplitPos eWhichX, tools:
     SCCOL  nX;
     tools::Long  nScrPosX = 0;
     if (nScrSizeX == SC_SIZE_NONE) nScrSizeX = aScrSize.Width();
+    if (nDir == 1 && nPosX == GetPosX(eWhichX))
+        nScrPosX = -GetPixOffX(eWhichX);
 
     if (nDir==1)
         nX = nPosX;             // forwards
@@ -3032,7 +3110,7 @@ void ScViewData::GetPosFromPixel( tools::Long nClickX, tools::Long nClickY, ScSp
     SCROW nStartPosY = GetPosY(eVWhich, nForTab);
     rPosX = nStartPosX;
     rPosY = nStartPosY;
-    tools::Long nScrX = 0;
+    tools::Long nScrX = -GetPixOffX(eHWhich, nForTab);
     tools::Long nScrY = 0;
 
     if (nClickX > 0)
@@ -3134,8 +3212,8 @@ void ScViewData::SetPosX( ScHSplitPos eWhich, SCCOL nNewPosX )
     if (nNewPosX != 0 && !bIsTiledRendering)
     {
         SCCOL nOldPosX = pThisTab->nPosX[eWhich];
-        tools::Long nTPosX = pThisTab->nTPosX[eWhich];
-        tools::Long nPixPosX = pThisTab->nPixPosX[eWhich];
+        tools::Long nTPosX = pThisTab->nTPosX[eWhich] + pThisTab->nTOffX[eWhich];
+        tools::Long nPixPosX = pThisTab->nPixPosX[eWhich] + pThisTab->nPixOffX[eWhich];
         SCCOL i;
         if ( nNewPosX > nOldPosX )
             for ( i=nOldPosX; i<nNewPosX; i++ )
@@ -3164,6 +3242,54 @@ void ScViewData::SetPosX( ScHSplitPos eWhich, SCCOL nNewPosX )
         pThisTab->nMPosX[eWhich] =
         pThisTab->nPosX[eWhich] = 0;
     }
+    pThisTab->nPixOffX[eWhich] = 0;
+    pThisTab->nTOffX[eWhich] = 0;
+}
+
+void ScViewData::SetPixelPosX( ScHSplitPos eWhich, tools::Long nAbsPixX )
+{
+    // tiled rendering keeps nPosX at 0, its clients scroll by pixels themselves
+    if (comphelper::LibreOfficeKit::isActive())
+        return;
+
+    const SCTAB nTab = CurrentTabForData();
+    const SCCOL nMaxCol = mrDoc.MaxCol();
+    if (nAbsPixX < 0)
+        nAbsPixX = 0;
+
+    // walk from the current column, whose left edge is the origin without the offset
+    SCCOL nCol = pThisTab->nPosX[eWhich];
+    tools::Long nColStart = -(pThisTab->nPixPosX[eWhich] + pThisTab->nPixOffX[eWhich]);
+    while (nCol > 0 && nColStart > nAbsPixX)
+    {
+        --nCol;
+        nColStart -= ToPixel(mrDoc.GetColWidth(nCol, nTab), nPPTX);
+    }
+    while (nCol < nMaxCol)
+    {
+        tools::Long nWidth = ToPixel(mrDoc.GetColWidth(nCol, nTab), nPPTX);
+        if (nColStart + nWidth > nAbsPixX)
+            break;
+        nColStart += nWidth;
+        ++nCol;
+    }
+
+    SetPosX(eWhich, nCol);
+
+    sal_uInt16 nTWidth = mrDoc.GetColWidth(nCol, nTab);
+    tools::Long nPixWidth = ToPixel(nTWidth, nPPTX);
+    tools::Long nOff = std::min(std::max(nAbsPixX - nColStart, tools::Long(0)),
+                                std::max(nPixWidth - 1, tools::Long(0)));
+    if (nOff <= 0)
+        return;
+
+    tools::Long nTOff = std::min(static_cast<tools::Long>(nOff / nPPTX + 0.5),
+                                 std::max(static_cast<tools::Long>(nTWidth) - 1, tools::Long(0)));
+    pThisTab->nPixOffX[eWhich] = nOff;
+    pThisTab->nTOffX[eWhich] = nTOff;
+    pThisTab->nPixPosX[eWhich] -= nOff;
+    pThisTab->nTPosX[eWhich] -= nTOff;
+    pThisTab->nMPosX[eWhich] = o3tl::convert(pThisTab->nTPosX[eWhich], o3tl::Length::twip, o3tl::Length::mm100);
 }
 
 void ScViewData::SetPosY( ScVSplitPos eWhich, SCROW nNewPosY )
@@ -3214,10 +3340,29 @@ void ScViewData::RecalcPixPos()             // after zoom changes
     for (sal_uInt16 eWhich=0; eWhich<2; eWhich++)
     {
         tools::Long nPixPosX = 0;
+        tools::Long nTPosX = 0;
         SCCOL nPosX = pThisTab->nPosX[eWhich];
         for (SCCOL i=0; i<nPosX; i++)
-            nPixPosX -= ToPixel(mrDoc.GetColWidth(i, CurrentTabForData()), nPPTX);
-        pThisTab->nPixPosX[eWhich] = nPixPosX;
+        {
+            sal_uInt16 nTSize = mrDoc.GetColWidth(i, CurrentTabForData());
+            nPixPosX -= ToPixel(nTSize, nPPTX);
+            nTPosX -= nTSize;
+        }
+        tools::Long nPixOff = 0;
+        if (pThisTab->nTOffX[eWhich] > 0)
+        {
+            // an offset read from a file may be wider than the column is now
+            tools::Long nTWidth = mrDoc.GetColWidth(nPosX, CurrentTabForData());
+            pThisTab->nTOffX[eWhich] = std::min(pThisTab->nTOffX[eWhich],
+                                                std::max(nTWidth - 1, tools::Long(0)));
+            tools::Long nPixWidth = ToPixel(nTWidth, nPPTX);
+            nPixOff = std::min(static_cast<tools::Long>(pThisTab->nTOffX[eWhich] * nPPTX),
+                               std::max(nPixWidth - 1, tools::Long(0)));
+        }
+        pThisTab->nPixOffX[eWhich] = nPixOff;
+        pThisTab->nPixPosX[eWhich] = nPixPosX - nPixOff;
+        pThisTab->nTPosX[eWhich] = nTPosX - pThisTab->nTOffX[eWhich];
+        pThisTab->nMPosX[eWhich] = o3tl::convert(pThisTab->nTPosX[eWhich], o3tl::Length::twip, o3tl::Length::mm100);
 
         tools::Long nPixPosY = 0;
         SCROW nPosY = pThisTab->nPosY[eWhich];
@@ -4271,7 +4416,7 @@ bool ScViewData::UpdateFixX( SCTAB nTab ) // true = value changed
         return false;
 
     SCCOL nFix = maTabData[nTab]->nFixPosX;
-    tools::Long nNewPos = 0;
+    tools::Long nNewPos = -maTabData[nTab]->nPixOffX[SC_SPLIT_LEFT];
     for (SCCOL nX=maTabData[nTab]->nPosX[SC_SPLIT_LEFT]; nX<nFix; nX++)
     {
         sal_uInt16 nTSize = rLocalDoc.GetColWidth( nX, nTab );

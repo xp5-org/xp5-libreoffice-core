@@ -38,6 +38,7 @@ public:
                 virtual ~ScColBar() override;
 
     virtual SCCOLROW    GetPos() const override;
+    virtual tools::Long GetPosOffset() const override;
     virtual sal_uInt16  GetEntrySize( SCCOLROW nEntryNo ) const override;
     virtual OUString    GetEntryText( SCCOLROW nEntryNo ) const override;
 
